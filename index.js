@@ -72,7 +72,7 @@ export class TradeEngine extends DurableObject {
       headers: {
         'content-type': 'application/json',
         'accept': 'application/json',
-        'user-agent': 'SahiTradeClient/1.0',
+        'user-agent': 'Mozilla/5.0',
       },
       body: JSON.stringify({
         key_id: this.env.SAHI_KEY_ID.trim(),
