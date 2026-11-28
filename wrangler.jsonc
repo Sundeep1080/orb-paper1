@@ -5,5 +5,5 @@
   "durable_objects": { "bindings": [{ "name": "ENGINE", "class_name": "TradeEngine" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TradeEngine"] }],
   "triggers": { "crons": ["30 3 * * 1-5"] },
-  "vars": { "SAHI_AUTH_BASE": "https://auth.sahi.com", "SAHI_API_BASE": "https://api.sahi.com", "HOLIDAYS": "", "TARGET_POINTS": "150", "LOSS_LIMIT": "5000", "PAPER_SLIP": "0.5", "BROKERAGE": "20" }
+  "vars": { "SAHI_AUTH_BASE": "https://apis.sahi.com", "SAHI_API_BASE": "https://direct.sahi.com", "HOLIDAYS": "", "TARGET_POINTS": "150", "LOSS_LIMIT": "5000", "PAPER_SLIP": "0.5", "BROKERAGE": "20" }
 }
