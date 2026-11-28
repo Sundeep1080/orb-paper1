@@ -28,7 +28,7 @@ export class TradeEngine extends DurableObject {
     this.book = new Book(this.bookCfg()); this.engines = {}; this.builders = {}; this.lastT = {}; this.doneT = {};
     this.quotes = {}; this.preRes = {}; this.preSeen = {}; this.pre = []; this.audit = []; this.history = []; this.logs = [];
     this.nextAt = {}; this.polling = false; this.processing = {}; this.timers = null; this.finished = false;
-    this.pollOkAt = 0; this.pollErr = 0; this.setupBusy = false; this.lastErr = { msg: '', at: 0 };
+    this.pollOkAt = 0; this.pollErr = 0; this.mintErr = ''; this.setupBusy = false; this.lastErr = { msg: '', at: 0 };
     ctx.blockConcurrencyWhile(async () => {
       const s = await ctx.storage.get(['date', 'pick', 'book', 'history', 'logs', 'tok', 'tokExp', 'pre', 'audit', 'manual']);
       this.date = s.get('date') || null; this.pick = s.get('pick') || null; this.history = s.get('history') || []; this.logs = s.get('logs') || [];
@@ -69,8 +69,13 @@ export class TradeEngine extends DurableObject {
     this.lastMint = now;
     const r = await fetch(this.env.SAHI_AUTH_BASE.replace(/\/$/, '') + '/api/v1/apikeys/token', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ key_id: this.env.SAHI_KEY_ID, secret: this.env.SAHI_SECRET, scopes: ['marketdata.read'] }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`token request ${r.status} ${j.code || ''} ${j.message || ''}${r.status === 403 ? ' - approve the key for today in the Sahi API dashboard' : ''}`);
+    const raw = await r.text(); let j = {}; try { j = JSON.parse(raw); } catch (e) { /* not JSON */ }
+    if (!r.ok) {
+      const detail = `${j.code || ''} ${j.message || j.error || j.detail || ''}`.trim() || raw.slice(0, 200).replace(/\s+/g, ' ');
+      this.mintErr = `token request ${r.status}: ${detail || '(empty reply)'}${r.status === 403 ? ' - approve the key for today in the Sahi API dashboard (or the key is not enabled for this account)' : ''}`;
+      throw new Error(this.mintErr);
+    }
+    this.mintErr = '';
     this.tok = j.access_token; this.tokExp = Date.parse(j.expires_at) || now + (j.expires_in || 3600) * 1000;
     await this.ctx.storage.put({ tok: this.tok, tokExp: this.tokExp }); this.log('token', { ok: true, until: istLabel(this.tokExp) });
     return this.tok;
@@ -106,17 +111,17 @@ export class TradeEngine extends DurableObject {
         const f = req.method === 'POST' ? await req.formData() : u.searchParams, high = Number(f.get('high')), low = Number(f.get('low'));
         if (!(high > low && low > 0)) return new Response('need high > low', { status: 400 });
         this.manual = { date: istParts(Date.now()).date, high, low, prevDate: 'manual' }; await this.ctx.storage.put('manual', this.manual); this.log('levels', this.manual);
-        return new Response(`<meta http-equiv="refresh" content="1;url=/admin?k=${k}">saved`, { headers: { 'content-type': 'text/html' } });
+        return new Response(`<meta http-equiv="refresh" content="1;url=/admin?k=${k}">saved`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
       if (u.pathname === '/reset-today' && u.searchParams.get('confirm') === '1') {
         this.book = new Book(this.bookCfg()); this.pre = []; this.audit = []; await this.save(); this.log('reset', { note: "today's paper book cleared" }); return json({ ok: true });
       }
       if (u.pathname === '/admin') {
-        return new Response(`<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:14px;max-width:520px">
-<h3>Sahi connection</h3><p>Credentials set: <b>${this.hasCreds() ? 'yes' : 'NO - add the 4 Sahi settings in Cloudflare'}</b><br>Token: <b>${this.tok && this.tokExp > Date.now() ? 'valid until ' + istLabel(this.tokExp) : 'none yet'}</b></p>
+        return new Response(`<!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width,initial-scale=1"><body style="font-family:sans-serif;padding:14px;max-width:520px">
+<h3>Sahi connection</h3><p>Credentials set: <b>${this.hasCreds() ? 'yes' : 'NO - add the 4 Sahi settings in Cloudflare'}</b><br>Token: <b>${this.tok && this.tokExp > Date.now() ? 'valid until ' + istLabel(this.tokExp) : 'none yet'}</b><br>Sahi login host: <b>${(() => { try { return new URL(this.env.SAHI_AUTH_BASE).host; } catch (e) { return 'not set'; } })()}</b> · API host: <b>${(() => { try { return new URL(this.env.SAHI_API_BASE).host; } catch (e) { return 'not set'; } })()}</b>${this.mintErr ? '<br>Last login problem: <b>' + this.mintErr.replace(/[<>&]/g, '') + '</b>' : ''}</p>
 <p><a href="/mint?k=${k}">get a token now</a> (approve the key in the Sahi API dashboard first)</p>
 <h3>Previous day Nifty levels (only if the automatic read fails)</h3><form method=post action="/levels?k=${k}"><input name=high placeholder="high" style="padding:8px"> <input name=low placeholder="low" style="padding:8px"> <button style="padding:8px 14px">Save</button></form>
-<p><a href="/dashboard?k=${k}">DASHBOARD</a> · <a href="/setup?k=${k}">run setup</a> · <a href="/setup?k=${k}&redo=1">redo setup</a> · <a href="/log?k=${k}">log</a> · <a href="/api?k=${k}">json</a></p>`, { headers: { 'content-type': 'text/html' } });
+<p><a href="/dashboard?k=${k}">DASHBOARD</a> · <a href="/setup?k=${k}">run setup</a> · <a href="/setup?k=${k}&redo=1">redo setup</a> · <a href="/log?k=${k}">log</a> · <a href="/api?k=${k}">json</a></p>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
       }
     } catch (e) { this.log('error', { where: u.pathname, msg: errText(e) }); return json({ error: errText(e) }, 500); }
     return new Response('not found', { status: 404 });
